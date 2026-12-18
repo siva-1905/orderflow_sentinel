@@ -19,6 +19,8 @@ class EventRow(Base):
     idempotency_key: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    payload: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error_detail: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
 class IncidentRow(Base):
