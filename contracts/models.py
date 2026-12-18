@@ -1,6 +1,6 @@
 ﻿from datetime import datetime
 from typing import List, Literal, Optional
-
+from typing import Any, Dict
 from pydantic import BaseModel, Field, field_validator
 
 from contracts.enums import RecoveryAction, RecoveryResult
@@ -12,6 +12,12 @@ from contracts.enums import (
     Service,
 )
 
+class EventErrorDetail(BaseModel):
+    """Which request field failed and why (optional on events)."""
+
+    field: str = Field(..., min_length=1, examples=["street_address"])
+    rule: Optional[str] = Field(None, examples=["non-empty string"])
+    message: Optional[str] = None
 
 class OrderEvent(BaseModel):
     event_id: str = Field(..., min_length=1, examples=["EVT-0001"])
@@ -23,6 +29,8 @@ class OrderEvent(BaseModel):
     idempotency_key: Optional[str] = None
     error_message: Optional[str] = None
     timestamp: datetime
+    payload: Optional[Dict[str, Any]] = None
+    error_detail: Optional[EventErrorDetail] = None
 
     @field_validator("timestamp")
     @classmethod
