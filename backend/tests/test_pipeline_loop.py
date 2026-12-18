@@ -88,3 +88,13 @@ def test_repeated_high_risk_failure_is_recovered_without_a_person():
     assert diagnose(second, "high")["status"] == "diagnosed"
     recover_step(client)
     assert status_of(second) == "resolved"
+
+def test_main_reports_an_unreachable_backend(monkeypatch, capsys):
+    import pytest
+    from pipeline.loop import main
+
+    monkeypatch.setattr("sys.argv", ["loop", "--url", "http://127.0.0.1:1"])
+    with pytest.raises(SystemExit) as stop:
+        main()
+    assert stop.value.code == 1
+    assert "Could not reach the backend" in capsys.readouterr().out
