@@ -118,7 +118,7 @@ class MetricsSummary(BaseModel):
     auto_resolved_count: int
     auto_resolved_percent: Optional[float] = None
     mttr_seconds: Optional[float] = None
-    note: str = "Stub: computed from in-memory data"
+    
 
 from typing import Optional
 
