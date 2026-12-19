@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+import ScenarioDetailsJson from "../components/ScenarioDetailsJson";
 
 const API_BASE = "http://127.0.0.1:8000";
 
@@ -344,8 +345,10 @@ function ScenarioLab() {
               incident page to review and approve this case.
             </p>
           )}
-        </section>
+                </section>
       )}
+
+      {result && <ScenarioDetailsJson result={result} />}
 
       {/* RUN HISTORY */}
 
