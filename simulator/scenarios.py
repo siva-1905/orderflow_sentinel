@@ -35,7 +35,8 @@ Failing = Tuple[str, int, int, str]
 HUMAN_STATUSES = {"awaiting_approval", "escalated"}
 
 
-def _event(order_id, n, seq, service, status, latency, error, when) -> OrderEvent:
+def _event(order_id, n, seq, service, status, latency, error, when,
+           payload=None, error_detail=None) -> OrderEvent:
     return OrderEvent(
         event_id=f"EVT-{n}-{seq}",
         order_id=order_id,
@@ -45,11 +46,15 @@ def _event(order_id, n, seq, service, status, latency, error, when) -> OrderEven
         retry_count=0,
         error_message=error,
         timestamp=when,
+        payload=payload,
+        error_detail=error_detail,
     )
 
 
 def _chain(order_id: str, n: int, start: datetime, healthy_stages: int,
-           failing: Optional[Failing] = None) -> List[OrderEvent]:
+           failing: Optional[Failing] = None,
+           payload: Optional[dict] = None,
+           error_detail: Optional[dict] = None) -> List[OrderEvent]:
     """Healthy events for the first stages, one second apart, then an optional failing one."""
     events: List[OrderEvent] = []
     for service, latency in HEALTHY[:healthy_stages]:
@@ -58,7 +63,8 @@ def _chain(order_id: str, n: int, start: datetime, healthy_stages: int,
     if failing:
         service, status, latency, error = failing
         when = start + timedelta(seconds=len(events))
-        events.append(_event(order_id, n, len(events) + 1, service, status, latency, error, when))
+        events.append(_event(order_id, n, len(events) + 1, service, status, latency, error, when,
+                             payload, error_detail))
     return events
 
 
