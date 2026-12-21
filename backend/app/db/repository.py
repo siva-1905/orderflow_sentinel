@@ -147,7 +147,7 @@ def list_audit(db: Session, incident_id: str) -> List[dict]:
 def _action_dict(row: RecoveryActionRow) -> dict:
     """Same shape the old in-memory list held, so existing rules and tests still work."""
     incident_id = f"INC-{row.incident_id:04d}"
-    return {
+    action = {
         "action_type": row.action_type,
         "attempt_number": row.attempt_number,
         "automatic": row.automatic,
@@ -159,6 +159,9 @@ def _action_dict(row: RecoveryActionRow) -> dict:
         "incident_id": incident_id,
         "recorded_at": row.recorded_at.isoformat(),
     }
+    if row.field_fix is not None:  # only present when a field was corrected
+        action["field_fix"] = row.field_fix
+    return action
 
 
 def add_recovery_action(
@@ -173,6 +176,7 @@ def add_recovery_action(
     verified: bool = False,
     idempotency_key: Optional[str] = None,
     notes: Optional[str] = None,
+    field_fix: Optional[dict] = None,
 ) -> dict:
     number = parse_incident_id(incident_id)
     if number is None:
@@ -186,6 +190,7 @@ def add_recovery_action(
         verified=verified,
         idempotency_key=idempotency_key,
         notes=notes,
+        field_fix=field_fix,
         recorded_at=recorded_at,
     )
     db.add(row)
