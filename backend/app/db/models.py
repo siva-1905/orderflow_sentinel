@@ -62,6 +62,7 @@ class RecoveryActionRow(Base):
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     idempotency_key: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    field_fix: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 

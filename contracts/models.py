@@ -75,6 +75,17 @@ class DiagnosisIn(BaseModel):
     recommended_action: str = Field(..., min_length=1)
 
 
+class FieldChange(BaseModel):
+    before: Any = None
+    after: Any = None
+
+
+class FieldFix(BaseModel):
+    """A correction made to request fields, with the before and after values."""
+
+    action: str = Field(..., min_length=1)
+    changed: Dict[str, FieldChange] = Field(default_factory=dict)
+
 class RecoveryIn(BaseModel):
     """What the resolution engine sends after each recovery attempt."""
 
@@ -85,6 +96,7 @@ class RecoveryIn(BaseModel):
     verified: bool = False
     idempotency_key: Optional[str] = None
     notes: Optional[str] = None
+    field_fix: Optional[FieldFix] = None
 
 
 class ApprovalIn(BaseModel):
