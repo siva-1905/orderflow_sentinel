@@ -176,3 +176,100 @@ def test_verification_fails_when_no_matching_event_exists(incident):
         incident,
         since,
     ) is False
+
+def test_simulated_operation_includes_corrected_payload(incident):
+    api = FakeAPI()
+    corrected_payload = {
+        "street_address": "4, 6th Cross St, United India Colony",
+        "locality": "Kodambakkam",
+        "city": "Chennai",
+        "state": "Tamil Nadu",
+        "pincode": "600024",
+    }
+
+    result = simulated_operation(
+        api,
+        incident,
+        RecoveryAction.RETRY,
+        attempt_number=1,
+        payload=corrected_payload,
+    )
+
+    assert result["event"]["payload"] == corrected_payload
+    assert api.events[0]["payload"]["pincode"] == "600024"
+
+
+def test_simulated_operation_does_not_mutate_corrected_payload(incident):
+    api = FakeAPI()
+    corrected_payload = {
+        "locality": "Kodambakkam",
+        "pincode": "600024",
+    }
+    original = corrected_payload.copy()
+
+    simulated_operation(
+        api,
+        incident,
+        RecoveryAction.RETRY,
+        attempt_number=1,
+        payload=corrected_payload,
+    )
+
+    assert corrected_payload == original
+
+
+def test_verification_passes_for_matching_corrected_payload(incident):
+    api = FakeAPI()
+    corrected_payload = {
+        "locality": "Kodambakkam",
+        "pincode": "600024",
+    }
+
+    result = simulated_operation(
+        api,
+        incident,
+        RecoveryAction.RETRY,
+        attempt_number=1,
+        payload=corrected_payload,
+    )
+
+    assert verify_simulated_recovery(
+        api,
+        incident,
+        result["since"],
+        expected_payload=corrected_payload,
+    ) is True
+
+
+def test_verification_fails_for_missing_or_incorrect_payload(incident):
+    api = FakeAPI()
+    corrected_payload = {
+        "locality": "Kodambakkam",
+        "pincode": "600024",
+    }
+
+    result = simulated_operation(
+        api,
+        incident,
+        RecoveryAction.RETRY,
+        attempt_number=1,
+    )
+
+    assert verify_simulated_recovery(
+        api,
+        incident,
+        result["since"],
+        expected_payload=corrected_payload,
+    ) is False
+
+    api.events[-1]["payload"] = {
+        "locality": "Kodambakkam",
+        "pincode": "611024",
+    }
+
+    assert verify_simulated_recovery(
+        api,
+        incident,
+        result["since"],
+        expected_payload=corrected_payload,
+    ) is False

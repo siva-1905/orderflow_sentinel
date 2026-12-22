@@ -126,3 +126,51 @@ def test_build_idempotency_key():
     )
 
     assert key == "ORD-1025-retry-1"
+
+def test_successful_recovery_preserves_field_fix():
+    field_fix = {
+        "action": "correct_pincode",
+        "changed": {
+            "pincode": {
+                "before": "611024",
+                "after": "600024",
+            }
+        },
+    }
+
+    result = execute_recovery(
+        operation=lambda: "completed",
+        action_type=RecoveryAction.RETRY,
+        automatic=True,
+        verify=lambda: True,
+        field_fix=field_fix,
+    )
+
+    assert result.field_fix is not None
+    assert result.model_dump(mode="json")["field_fix"] == field_fix
+
+
+def test_failed_recovery_preserves_field_fix():
+    field_fix = {
+        "action": "correct_pincode",
+        "changed": {
+            "pincode": {
+                "before": "611024",
+                "after": "600024",
+            }
+        },
+    }
+
+    def operation():
+        raise TimeoutError("Temporary downstream failure")
+
+    result = execute_recovery(
+        operation=operation,
+        action_type=RecoveryAction.RETRY,
+        automatic=True,
+        field_fix=field_fix,
+    )
+
+    assert result.result == RecoveryResult.FAILED
+    assert result.field_fix is not None
+    assert result.model_dump(mode="json")["field_fix"] == field_fix

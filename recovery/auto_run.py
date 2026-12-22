@@ -4,13 +4,17 @@
 Downstream services are simulated through the backend event stream.
 All recovery action types currently use the same simulated operation.
 """
+
 import os
-from typing import Any
+from datetime import datetime
+from typing import Any, Optional
 
 import httpx
+
 from contracts.enums import FailureType, RecoveryAction
 from recovery.api_client import RecoveryAPIClient, RecoveryAPIError
 from recovery.coordinator import coordinate_recovery
+from recovery.field_fix import FieldFixError, apply_field_fix
 from recovery.idempotency import build_idempotency_key
 from recovery.simulated_ops import (
     simulated_operation,
@@ -76,7 +80,140 @@ def _latest_payment_event(api: RecoveryAPIClient, incident: dict):
     )
 
 
-def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
+def _original_failure_event(
+    api: RecoveryAPIClient,
+    incident: dict,
+) -> Optional[dict]:
+    """Find the original failing event for this incident."""
+
+    events = api.get_events(
+        incident["order_id"],
+        service=incident["failing_service"],
+    )
+
+    failures = [
+        event
+        for event in events
+        if isinstance(event, dict)
+        and isinstance(event.get("status_code"), int)
+        and event["status_code"] >= 400
+    ]
+
+    if not failures:
+        return None
+
+    return max(
+        failures,
+        key=lambda event: (
+            str(event.get("timestamp") or ""),
+            str(event.get("event_id") or ""),
+        ),
+    )
+
+
+def _prepare_field_fix(
+    api: RecoveryAPIClient,
+    incident: dict,
+    action_type: RecoveryAction,
+) -> tuple[Optional[dict], Optional[dict]]:
+    """Prepare an approved field correction from original event evidence.
+
+    Returns:
+        (field_fix_metadata, corrected_payload)
+
+    For ordinary non-validation incidents, both values are None.
+
+    Validation failures without sufficient evidence are rejected.
+    """
+
+    failure_event = _original_failure_event(api, incident)
+
+    failure_type = str(
+        incident.get("failure_type", "")
+    ).lower()
+
+    is_validation_failure = (
+        "validation" in failure_type
+        or (
+            failure_event is not None
+            and failure_event.get("status_code") == 422
+        )
+    )
+
+    if not is_validation_failure:
+        return None, None
+
+    if failure_event is None:
+        raise FieldFixError(
+            "Validation failure event could not be found. "
+            "Manual review is required."
+        )
+
+    if failure_event.get("status_code") != 422:
+        raise FieldFixError(
+            "Validation failure does not have the expected HTTP 422 status."
+        )
+
+    risk_level = str(
+        incident.get("risk_level", "")
+    ).lower()
+
+    if risk_level not in ("low", "medium"):
+        raise FieldFixError(
+            "Automatic field correction requires LOW or MEDIUM risk."
+        )
+
+    if action_type != RecoveryAction.RETRY:
+        raise FieldFixError(
+            "Field correction is supported only with the retry action."
+        )
+
+    error_detail = failure_event.get("error_detail")
+
+    if not isinstance(error_detail, dict):
+        raise FieldFixError(
+            "Validation event is missing error_detail. "
+            "Manual review is required."
+        )
+
+    failing_field = error_detail.get("field")
+
+    if failing_field != "pincode":
+        raise FieldFixError(
+            "The failing field is not the approved pincode field. "
+            "Manual review is required."
+        )
+
+    original_payload = failure_event.get("payload")
+
+    if not isinstance(original_payload, dict):
+        raise FieldFixError(
+            "Validation event is missing its request payload. "
+            "Manual review is required."
+        )
+
+    correction = apply_field_fix(
+        original_payload,
+        action="correct_pincode",
+        field=failing_field,
+    )
+
+    # Store only the action and before/after changes.
+    # Do not store the complete request payload in recovery metadata.
+    field_fix_metadata = {
+        "action": correction["action"],
+        "changed": correction["changed"],
+    }
+
+    corrected_payload = correction["payload"]
+
+    return field_fix_metadata, corrected_payload
+
+
+def _run_incident(
+    api: RecoveryAPIClient,
+    incident: dict,
+) -> dict:
     """Run automatic recovery attempts for one diagnosed incident."""
 
     incident_id = incident["incident_id"]
@@ -125,8 +262,8 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
             attempt_number,
         )
 
-        # Explicit runner pre-flight check. The coordinator checks again
-        # immediately before execution to protect against changed state.
+        # Explicit runner pre-flight check.
+        # The coordinator checks again immediately before execution.
         try:
             preflight = api.check_recovery(
                 incident_id,
@@ -170,6 +307,23 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
                 "The backend attempt number changed. No operation was run.",
             )
 
+        # Prepare a field correction only after backend pre-flight.
+        # This is a read-only lookup followed by a pure payload transformation.
+        try:
+            field_fix_metadata, corrected_payload = _prepare_field_fix(
+                api,
+                incident,
+                action_type,
+            )
+        except FieldFixError as exc:
+            return _record(
+                incident_id,
+                action_name,
+                "needs_attention",
+                "needs_attention",
+                f"Field correction was not applied: {exc}",
+            )
+
         operation_result = None
 
         def operation(_downstream_key: str) -> dict:
@@ -180,6 +334,7 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
                 incident,
                 action_type,
                 attempt_number,
+                payload=corrected_payload,
             )
 
             return operation_result
@@ -188,10 +343,23 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
             if not isinstance(result, dict):
                 return False
 
+            # Use the timestamp captured by the actual operation.
+            # A coordinator timestamp may be later than the event and
+            # incorrectly cause verification to reject that event.
+            verification_since = (
+                operation_result.get("since")
+                if isinstance(operation_result, dict)
+                else result.get("since")
+            )
+
+            if not isinstance(verification_since, datetime):
+                return False
+
             return verify_simulated_recovery(
                 api,
                 incident,
-                result["since"],
+                verification_since,
+                expected_payload=corrected_payload,
             )
 
         try:
@@ -205,10 +373,15 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
                 idempotency_key=idempotency_key,
                 max_attempts=3,
                 has_resolution=bool(resolution),
+                field_fix=field_fix_metadata,
             )
         except RecoveryAPIError as exc:
             return _error_record(incident_id, action_name, exc)
-        except (httpx.RequestError, TimeoutError, ConnectionError) as exc:
+        except (
+            httpx.RequestError,
+            TimeoutError,
+            ConnectionError,
+        ) as exc:
             return _record(
                 incident_id,
                 action_name,
@@ -243,7 +416,10 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
                 action_name,
                 "needs_attention",
                 recorded_incident.get("status", "recovering"),
-                outcome.get("reason", "Recovery requires manual attention."),
+                outcome.get(
+                    "reason",
+                    "Recovery requires manual attention.",
+                ),
             )
 
         if outcome.get("duplicate"):
@@ -259,12 +435,22 @@ def _run_incident(api: RecoveryAPIClient, incident: dict) -> dict:
             recorded_action.get("result") == "success"
             and recorded_action.get("verified")
         ):
+            if field_fix_metadata:
+                success_reason = (
+                    "Approved field correction was applied. "
+                    "The corrected payload was verified successfully."
+                )
+            else:
+                success_reason = (
+                    "Simulated event was successful and verification passed."
+                )
+
             return _record(
                 incident_id,
                 action_name,
                 "success",
                 recorded_incident.get("status", "resolved"),
-                "Simulated event was successful and verification passed.",
+                success_reason,
             )
 
         if recorded_action.get("result") == "failed":
@@ -315,7 +501,11 @@ def run_recovery_once(base_url: str) -> list[dict]:
                     "unknown",
                     exc,
                 )
-            except (httpx.RequestError, TimeoutError, ConnectionError) as exc:
+            except (
+                httpx.RequestError,
+                TimeoutError,
+                ConnectionError,
+            ) as exc:
                 result = _record(
                     incident_id,
                     "unknown",
@@ -345,7 +535,10 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--base-url",
-        default=os.getenv("SENTINEL_URL", "http://127.0.0.1:8000"),
+        default=os.getenv(
+            "SENTINEL_URL",
+            "http://127.0.0.1:8000",
+        ),
         help="Backend API base URL",
     )
     args = parser.parse_args()

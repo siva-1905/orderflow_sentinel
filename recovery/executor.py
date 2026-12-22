@@ -1,7 +1,7 @@
 
 """Recovery executor for OrderFlow Sentinel."""
 
-from typing import Callable, Optional, TypeVar
+from typing import Any, Callable, Optional, TypeVar
 
 from contracts.enums import (
     FailureType,
@@ -26,6 +26,7 @@ def execute_recovery(
     max_attempts: int = 3,
     wait_seconds: float = 1.0,
     max_wait_seconds: float = 8.0,
+    field_fix: Optional[dict[str, Any]] = None,
 ) -> RecoveryIn:
     """Execute a recovery operation safely."""
 
@@ -65,6 +66,7 @@ def execute_recovery(
             verified=False,
             idempotency_key=idempotency_key,
             notes=f"Recovery operation failed: {exc}",
+            field_fix=field_fix,
         )
 
     # Successful execution alone does not prove recovery.
@@ -78,4 +80,5 @@ def execute_recovery(
         verified=verified,
         idempotency_key=idempotency_key,
         notes="Recovery operation completed successfully.",
+        field_fix=field_fix,
     )
