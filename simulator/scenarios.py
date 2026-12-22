@@ -158,6 +158,22 @@ def _follow(client, url, incident_id, add) -> str:
         add("verification", "skipped", f"incident is {status}")
     return status
 
+def _error_block(events):
+    """Names the failing field from the event's error_detail, or None if there is none."""
+    for event in reversed(events):
+        detail = event.error_detail
+        if detail is not None:
+            payload = event.payload or {}
+            return {
+                "failing_parameter": {
+                    "name": detail.field,
+                    "observed": payload.get(detail.field),
+                    "rule": detail.rule,
+                    "message": detail.message,
+                }
+            }
+    return None
+
 
 def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
     """Run one scenario on a brand-new order. Raises KeyError for an unknown name."""
@@ -192,7 +208,7 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
         add("pipeline", "failed", f"{type(err).__name__}: {err}")
         final_status = "error"
 
-    return {
+    result = {
         "run_id": f"RUN-{n}",
         "scenario": name,
         "order_id": order_id,
@@ -202,6 +218,10 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
         "duration_ms": int((time.perf_counter() - started) * 1000),
         "stages": stages,
     }
+    error = _error_block(events)
+    if error is not None:
+        result["error"] = error
+    return result
 
 
 def _print_run(result: dict) -> None:
