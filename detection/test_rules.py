@@ -150,3 +150,10 @@ def test_payment_evidence_does_not_claim_payments_are_never_retried():
     reason = classify_event(make_event(service="payment", code=504, latency=30000)).reason
     assert "payment policy" in reason
     assert "never" not in reason and "do not retry" not in reason
+
+def test_validation_reject_sample_event_carries_pincode_payload_and_error_detail():
+    raw = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    event = next(e for e in raw if e["order_id"] == "ORD-1027")
+    assert event["payload"]["pincode"] == "611024"
+    assert event["error_detail"]["field"] == "pincode"
+    assert len(raw) == 19  # no event was added: the pipeline tests expect exactly 6 incidents
