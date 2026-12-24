@@ -75,7 +75,19 @@ def _gateway_timeout(order_id, n, now):
 
 def _validation_reject(order_id, n, now):
     return _chain(order_id, n, now - timedelta(seconds=10), 1,
-                  ("oms", 422, 200, "Address validation failed"))
+                  ("oms", 422, 200, "Address validation failed"),
+                  payload={
+                      "street_address": "4, 6th Cross St, United India Colony, Kodambakkam",
+                      "locality": "Kodambakkam",
+                      "city": "Chennai",
+                      "state": "Tamil Nadu",
+                      "pincode": "611024",
+                  },
+                  error_detail={
+                      "field": "pincode",
+                      "rule": "valid pincode for locality",
+                      "message": "Pincode does not match locality",
+                  })
 
 
 def _uncertain_payment(order_id, n, now):
