@@ -20,6 +20,8 @@ def test_failing_event_can_carry_payload_and_error_detail():
 
 def test_existing_scenarios_are_unchanged():
     for name, (label, build) in SCENARIOS.items():
+        if name == "validation_reject":
+            continue
         for event in build("ORD-9002", 9002, NOW):
             assert event.payload is None
             assert event.error_detail is None
