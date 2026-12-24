@@ -63,6 +63,13 @@ class Incident(IncidentCreate):
     created_at: datetime
     updated_at: datetime
 
+class FailingParameter(BaseModel):
+    """The request field that caused a failure, as named by the diagnosis."""
+
+    name: str = Field(..., min_length=1)
+    observed: Any = None
+    rule: Optional[str] = None
+    message: Optional[str] = None
 
 
 class DiagnosisIn(BaseModel):
@@ -73,6 +80,7 @@ class DiagnosisIn(BaseModel):
     evidence: List[str] = Field(default_factory=list)
     risk_level: RiskLevel
     recommended_action: str = Field(..., min_length=1)
+    failing_parameter: Optional[FailingParameter] = None
 
 
 class FieldChange(BaseModel):
