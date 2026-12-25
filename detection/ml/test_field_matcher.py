@@ -70,3 +70,46 @@ def test_whitelist_loader_always_returns_a_dict_and_a_source():
 def test_suggest_without_a_whitelist_uses_the_recovery_one():
     out = suggest(PINCODE)
     assert out is not None and out["fix"] == "correct_pincode"
+
+# ---- what happens when the recovery whitelist appears (the "switch") ----
+import sys
+import textwrap
+
+from detection.ml.field_matcher import load_whitelist as _load
+
+
+def _fake_recovery(tmp_path, monkeypatch, modules):
+    """Create a throwaway `recovery` package with the given {module name: source code}."""
+    pkg = tmp_path / "recovery"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    for name, source in modules.items():
+        (pkg / f"{name}.py").write_text(textwrap.dedent(source))
+    for key in [k for k in sys.modules if k == "recovery" or k.startswith("recovery.")]:
+        monkeypatch.delitem(sys.modules, key)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+
+def test_switch_finds_the_recovery_whitelist_and_the_matcher_still_works(tmp_path, monkeypatch):
+    _fake_recovery(tmp_path, monkeypatch, {
+        "field_fix": 'WHITELIST = {"correct_pincode": "pincode", "normalise_address": "street_address"}\n',
+    })
+    whitelist, source = _load()
+    assert source == "recovery.field_fix.WHITELIST"
+    assert whitelist == {"correct_pincode": "pincode", "normalise_address": "street_address"}
+    assert suggest(PINCODE)["fix"] == "correct_pincode"
+    assert suggest({**PINCODE, "field": "street_address"})["fix"] == "normalise_address"
+
+
+def test_unexpected_whitelist_shape_gives_no_suggestion_and_no_crash(tmp_path, monkeypatch):
+    _fake_recovery(tmp_path, monkeypatch, {"field_fix": 'WHITELIST = {"correct_pincode": {"field": "pincode"}}\n'})
+    assert suggest(PINCODE) is None
+
+
+def test_a_recovery_module_that_fails_to_import_is_skipped(tmp_path, monkeypatch):
+    _fake_recovery(tmp_path, monkeypatch, {
+        "a_broken": 'raise RuntimeError("broken on import")\n',
+        "field_fix": 'WHITELIST = {"correct_pincode": "pincode"}\n',
+    })
+    whitelist, source = _load()
+    assert whitelist == {"correct_pincode": "pincode"} and source.endswith("field_fix.WHITELIST")    
