@@ -20,9 +20,13 @@ def test_resolution_block_reports_an_unverified_fix_as_not_verified():
 
 
 def test_resolution_block_uses_the_last_attempt():
-    assert _resolution_block([attempt(field_fix=FIX), attempt(attempt_number=2)]) is None
+    block = _resolution_block([attempt(field_fix=FIX), attempt(attempt_number=2)])
+    assert block == {"action": "retry", "changed": {}, "verified": True}
 
 
-def test_no_resolution_block_without_a_field_fix_or_attempts():
+def test_plain_retry_is_described_without_changed_fields():
+    assert _resolution_block([attempt()]) == {"action": "retry", "changed": {}, "verified": True}
+
+
+def test_no_resolution_block_without_attempts():
     assert _resolution_block([]) is None
-    assert _resolution_block([attempt()]) is None
