@@ -35,4 +35,6 @@ def test_error_block_copes_with_missing_payload_rule_and_message():
 
 def test_existing_scenarios_have_no_error_block():
     for name, (label, build) in SCENARIOS.items():
+        if name == "validation_reject":
+            continue
         assert _error_block(build("ORD-9103", 9103, NOW)) is None

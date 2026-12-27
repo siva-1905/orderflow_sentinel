@@ -75,7 +75,19 @@ def _gateway_timeout(order_id, n, now):
 
 def _validation_reject(order_id, n, now):
     return _chain(order_id, n, now - timedelta(seconds=10), 1,
-                  ("oms", 422, 200, "Address validation failed"))
+                  ("oms", 422, 200, "Address validation failed"),
+                  payload={
+                      "street_address": "4, 6th Cross St, United India Colony, Kodambakkam",
+                      "locality": "Kodambakkam",
+                      "city": "Chennai",
+                      "state": "Tamil Nadu",
+                      "pincode": "611024",
+                  },
+                  error_detail={
+                      "field": "pincode",
+                      "rule": "valid pincode for locality",
+                      "message": "Pincode does not match locality",
+                  })
 
 
 def _uncertain_payment(order_id, n, now):
@@ -174,6 +186,20 @@ def _error_block(events):
             }
     return None
 
+def _resolution_block(attempts):
+    """Describes the field correction of the last recovery attempt, or None if there was none."""
+    if not attempts:
+        return None
+    last = attempts[-1]
+    fix = last.get("field_fix")
+    if not fix:
+        return None
+    return {
+        "action": fix.get("action"),
+        "changed": fix.get("changed", {}),
+        "verified": bool(last.get("verified")),
+    }
+
 
 def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
     """Run one scenario on a brand-new order. Raises KeyError for an unknown name."""
@@ -190,8 +216,8 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
 
     def add(stage, status, summary):
         stages.append({"stage": stage, "status": status, "summary": summary})
-
     incident_id = None
+    attempts = []
     final_status = "not_detected"
     try:
         with httpx.Client(base_url=url, timeout=30) as client:
@@ -200,6 +226,7 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
             if created:
                 incident_id = created[0]
                 final_status = _follow(client, url, incident_id, add)
+                attempts = client.get(f"/incidents/{incident_id}/recovery").json()
             else:
                 add("detection", "failed", "no incident was created")
     except httpx.ConnectError:
@@ -221,6 +248,9 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
     error = _error_block(events)
     if error is not None:
         result["error"] = error
+    resolution = _resolution_block(attempts)
+    if resolution is not None:
+        result["resolution"] = resolution
     return result
 
 
