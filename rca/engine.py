@@ -7,12 +7,49 @@ scoring, and risk assessment to produce a DiagnosisIn response.
 
 from typing import Sequence
 
-from contracts.models import DiagnosisIn, Incident, OrderEvent
+from contracts.models import (
+    DiagnosisIn,
+    FailingParameter,
+    Incident,
+    OrderEvent,
+)
 from rca.confidence import calculate_confidence
 from rca.evidence import analyze_evidence
 from rca.risk_assessor import assess_risk
 from rca.rules import get_diagnosis_rule
 
+def _extract_failing_parameter(
+    incident: Incident,
+    events: Sequence[OrderEvent],
+) -> FailingParameter | None:
+    """Extract the failing request parameter from the latest relevant event."""
+
+    failed_events = [
+        event
+        for event in events
+        if event.service == incident.failing_service
+        and event.error_detail is not None
+    ]
+
+    if not failed_events:
+        return None
+
+    latest_event = max(
+        failed_events,
+        key=lambda event: event.timestamp,
+    )
+
+    error_detail = latest_event.error_detail
+    field_name = error_detail.field
+
+    payload = latest_event.payload or {}
+
+    return FailingParameter(
+        name=field_name,
+        observed=payload.get(field_name),
+        rule=error_detail.rule,
+        message=error_detail.message,
+    )
 
 def diagnose(
     incident: Incident,
@@ -95,6 +132,11 @@ def diagnose(
             "insufficient or incomplete; operator review is recommended."
         )
 
+    failing_parameter = _extract_failing_parameter(
+        incident=incident,
+        events=events,
+    )
+
     # Step 7: Return the existing shared diagnosis contract.
     return DiagnosisIn(
         root_cause=root_cause,
@@ -102,4 +144,5 @@ def diagnose(
         evidence=evidence,
         risk_level=risk_assessment.risk_level,
         recommended_action=risk_assessment.recommended_action,
+        failing_parameter=failing_parameter,
     )

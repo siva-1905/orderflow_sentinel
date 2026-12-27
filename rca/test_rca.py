@@ -12,7 +12,11 @@ from contracts.enums import (
     RiskLevel,
     Service,
 )
-from contracts.models import Incident, OrderEvent
+from contracts.models import (
+    EventErrorDetail,
+    Incident,
+    OrderEvent,
+)
 from rca.engine import diagnose
 from rca.rules import (
     DIAGNOSIS_RULES,
@@ -57,6 +61,9 @@ def create_event(
     retry_count: int = 0,
     idempotency_key: str | None = None,
     error_message: str | None = None,
+    payload: dict | None = None,
+    error_detail: EventErrorDetail | None = None,
+    timestamp: datetime | None = None,
 ) -> OrderEvent:
     """Create an order event for testing."""
     return OrderEvent(
@@ -68,7 +75,9 @@ def create_event(
         retry_count=retry_count,
         idempotency_key=idempotency_key,
         error_message=error_message,
-        timestamp=datetime.now(timezone.utc),
+        payload=payload,
+        error_detail=error_detail,
+        timestamp=timestamp or datetime.now(timezone.utc),
     )
 
 
@@ -115,30 +124,10 @@ class TestRcaEngine:
         )
 
         events = [
-            create_event(
-                "EVT-001",
-                Service.CRM,
-                200,
-                500,
-            ),
-            create_event(
-                "EVT-002",
-                Service.OMS,
-                200,
-                700,
-            ),
-            create_event(
-                "EVT-003",
-                Service.INVENTORY,
-                200,
-                800,
-            ),
-            create_event(
-                "EVT-004",
-                Service.PAYMENT,
-                200,
-                600,
-            ),
+            create_event("EVT-001", Service.CRM, 200, 500),
+            create_event("EVT-002", Service.OMS, 200, 700),
+            create_event("EVT-003", Service.INVENTORY, 200, 800),
+            create_event("EVT-004", Service.PAYMENT, 200, 600),
             create_event(
                 "EVT-005",
                 Service.PROVISIONING,
@@ -341,3 +330,145 @@ class TestRcaEngine:
         assert 0.0 <= result.confidence <= 1.0
         assert isinstance(result.evidence, list)
         assert isinstance(result.risk_level, RiskLevel)
+
+    # Failing parameter extraction tests
+
+    def test_extract_failing_parameter(self):
+        """RCA should identify the failing request field."""
+        incident = create_incident(
+            FailureType.VALIDATION_REJECT,
+            Service.OMS,
+        )
+
+        event = create_event(
+            "EVT-013",
+            Service.OMS,
+            422,
+            100,
+            payload={"street_address": None, "city": "Chennai"},
+            error_detail=EventErrorDetail(
+                field="street_address",
+                rule="non-empty string",
+                message="Street address cannot be empty",
+            ),
+        )
+
+        diagnosis = diagnose(incident, [event])
+
+        assert diagnosis.failing_parameter is not None
+        assert diagnosis.failing_parameter.name == "street_address"
+        assert diagnosis.failing_parameter.observed is None
+        assert diagnosis.failing_parameter.rule == "non-empty string"
+        assert (
+            diagnosis.failing_parameter.message
+            == "Street address cannot be empty"
+        )
+
+    def test_extract_failing_pincode(self):
+        """RCA should identify an incorrect pincode value."""
+        incident = create_incident(
+            FailureType.VALIDATION_REJECT,
+            Service.OMS,
+        )
+
+        event = create_event(
+            "EVT-014",
+            Service.OMS,
+            422,
+            100,
+            payload={"pincode": "611024"},
+            error_detail=EventErrorDetail(
+                field="pincode",
+                rule="valid pincode for locality",
+                message="Pincode does not match locality",
+            ),
+        )
+
+        diagnosis = diagnose(incident, [event])
+
+        assert diagnosis.failing_parameter is not None
+        assert diagnosis.failing_parameter.name == "pincode"
+        assert diagnosis.failing_parameter.observed == "611024"
+
+    def test_extract_failing_parameter_from_latest_event(self):
+        """RCA should use the latest relevant event's error details."""
+        incident = create_incident(
+            FailureType.VALIDATION_REJECT,
+            Service.OMS,
+        )
+
+        earlier_event = create_event(
+            "EVT-015",
+            Service.OMS,
+            422,
+            100,
+            payload={"street_address": ""},
+            error_detail=EventErrorDetail(
+                field="street_address",
+                rule="non-empty string",
+                message="Address is empty",
+            ),
+            timestamp=datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc),
+        )
+
+        latest_event = create_event(
+            "EVT-016",
+            Service.OMS,
+            422,
+            100,
+            payload={"pincode": "611024"},
+            error_detail=EventErrorDetail(
+                field="pincode",
+                rule="valid pincode",
+                message="Invalid pincode",
+            ),
+            timestamp=datetime(2026, 12, 20, 10, 5, tzinfo=timezone.utc),
+        )
+
+        diagnosis = diagnose(incident, [earlier_event, latest_event])
+
+        assert diagnosis.failing_parameter is not None
+        assert diagnosis.failing_parameter.name == "pincode"
+        assert diagnosis.failing_parameter.observed == "611024"
+
+    def test_failing_parameter_is_none_without_error_detail(self):
+        """RCA should return None when an event has no error details."""
+        incident = create_incident(
+            FailureType.GATEWAY_TIMEOUT,
+            Service.PROVISIONING,
+        )
+
+        event = create_event(
+            "EVT-017",
+            Service.PROVISIONING,
+            504,
+            5000,
+        )
+
+        diagnosis = diagnose(incident, [event])
+
+        assert diagnosis.failing_parameter is None
+
+    def test_failing_parameter_ignores_unrelated_service(self):
+        """RCA should ignore error details from another service."""
+        incident = create_incident(
+            FailureType.VALIDATION_REJECT,
+            Service.OMS,
+        )
+
+        event = create_event(
+            "EVT-018",
+            Service.PAYMENT,
+            422,
+            100,
+            payload={"amount": -100},
+            error_detail=EventErrorDetail(
+                field="amount",
+                rule="positive amount",
+                message="Invalid amount",
+            ),
+        )
+
+        diagnosis = diagnose(incident, [event])
+
+        assert diagnosis.failing_parameter is None
