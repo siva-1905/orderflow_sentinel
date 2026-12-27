@@ -187,18 +187,33 @@ def _error_block(events):
     return None
 
 def _resolution_block(attempts):
-    """Describes the field correction of the last recovery attempt, or None if there was none."""
+    """Describes the last recovery attempt: the field correction if there was one, else the plain action."""
     if not attempts:
         return None
     last = attempts[-1]
     fix = last.get("field_fix")
-    if not fix:
-        return None
-    return {
-        "action": fix.get("action"),
-        "changed": fix.get("changed", {}),
-        "verified": bool(last.get("verified")),
+    if fix:
+        action, changed = fix.get("action"), fix.get("changed", {})
+    else:
+        action, changed = last.get("action_type"), {}
+    return {"action": action, "changed": changed, "verified": bool(last.get("verified"))}
+
+def _fault_block(events, incident, now=None):
+    """Says what failed: the type, the service, and the failing call's status and latency (or the silence)."""
+    now = now or datetime.now(timezone.utc)
+    block = {
+        "failure_type": incident.get("failure_type"),
+        "service": incident.get("failing_service"),
     }
+    failing = [e for e in events if e.status_code is not None and e.status_code >= 400]
+    if failing:
+        event = failing[-1]
+        block["status_code"] = event.status_code
+        block["latency_ms"] = event.latency_ms
+        block["message"] = event.error_message
+    elif events:
+        block["silent_for_seconds"] = int((now - events[-1].timestamp).total_seconds())
+    return block
 
 
 def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
@@ -218,6 +233,7 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
         stages.append({"stage": stage, "status": status, "summary": summary})
     incident_id = None
     attempts = []
+    incident = None
     final_status = "not_detected"
     try:
         with httpx.Client(base_url=url, timeout=30) as client:
@@ -226,7 +242,12 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
             if created:
                 incident_id = created[0]
                 final_status = _follow(client, url, incident_id, add)
-                attempts = client.get(f"/incidents/{incident_id}/recovery").json()
+                recovery_response = client.get(f"/incidents/{incident_id}/recovery")
+                recovery_response.raise_for_status()
+                attempts = recovery_response.json()
+                incident_response = client.get(f"/incidents/{incident_id}")
+                incident_response.raise_for_status()
+                incident = incident_response.json()
             else:
                 add("detection", "failed", "no incident was created")
     except httpx.ConnectError:
@@ -251,6 +272,8 @@ def run_scenario(name: str, url: str = DEFAULT_URL) -> dict:
     resolution = _resolution_block(attempts)
     if resolution is not None:
         result["resolution"] = resolution
+    if incident is not None:
+        result["fault"] = _fault_block(events, incident)
     return result
 
 
