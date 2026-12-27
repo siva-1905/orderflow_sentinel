@@ -7,12 +7,49 @@ scoring, and risk assessment to produce a DiagnosisIn response.
 
 from typing import Sequence
 
-from contracts.models import DiagnosisIn, Incident, OrderEvent
+from contracts.models import (
+    DiagnosisIn,
+    FailingParameter,
+    Incident,
+    OrderEvent,
+)
 from rca.confidence import calculate_confidence
 from rca.evidence import analyze_evidence
 from rca.risk_assessor import assess_risk
 from rca.rules import get_diagnosis_rule
 
+def _extract_failing_parameter(
+    incident: Incident,
+    events: Sequence[OrderEvent],
+) -> FailingParameter | None:
+    """Extract the failing request parameter from the latest relevant event."""
+
+    failed_events = [
+        event
+        for event in events
+        if event.service == incident.failing_service
+        and event.error_detail is not None
+    ]
+
+    if not failed_events:
+        return None
+
+    latest_event = max(
+        failed_events,
+        key=lambda event: event.timestamp,
+    )
+
+    error_detail = latest_event.error_detail
+    field_name = error_detail.field
+
+    payload = latest_event.payload or {}
+
+    return FailingParameter(
+        name=field_name,
+        observed=payload.get(field_name),
+        rule=error_detail.rule,
+        message=error_detail.message,
+    )
 
 def diagnose(
     incident: Incident,
@@ -62,11 +99,45 @@ def diagnose(
         diagnosis_rule=diagnosis_rule,
     )
 
-    # Step 5: Construct a service-specific root-cause explanation.
-    root_cause = (
-        f"{incident.failing_service.value.capitalize()} service: "
-        f"{diagnosis_rule.root_cause}"
+    failing_parameter = _extract_failing_parameter(
+        incident=incident,
+        events=events,
     )
+    # Step 5: Construct a service-specific root-cause explanation.
+    
+    root_cause = (
+    f"{incident.failing_service.value.capitalize()} service: "
+    f"{diagnosis_rule.root_cause}"
+    )
+
+    if (
+        incident.failure_type.value == "validation_reject"
+        and failing_parameter is not None
+        and failing_parameter.name == "pincode"
+    ):
+        pincode_event = max(
+            (
+                event
+                for event in events
+                if event.service == incident.failing_service
+                and event.error_detail is not None
+                and event.error_detail.field == "pincode"
+            ),
+            key=lambda event: event.timestamp,
+            default=None,
+        )
+
+        locality = (
+            pincode_event.payload.get("locality")
+            if pincode_event and pincode_event.payload
+            else None
+        )
+
+        if locality:
+            root_cause = (
+                f"Pincode {failing_parameter.observed} does not match "
+                f"locality {locality}."
+            )
 
     # Step 6: Prepare supporting evidence and reasoning.
     evidence = list(evidence_summary.evidence)
@@ -95,6 +166,8 @@ def diagnose(
             "insufficient or incomplete; operator review is recommended."
         )
 
+
+
     # Step 7: Return the existing shared diagnosis contract.
     return DiagnosisIn(
         root_cause=root_cause,
@@ -102,4 +175,5 @@ def diagnose(
         evidence=evidence,
         risk_level=risk_assessment.risk_level,
         recommended_action=risk_assessment.recommended_action,
+        failing_parameter=failing_parameter,
     )
