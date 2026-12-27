@@ -154,10 +154,16 @@ def diagnose(
         f"Risk assessment: {risk_assessment.rationale}"
     )
 
-    evidence.append(
-        f"Automatic recovery permitted by RCA risk policy: "
-        f"{risk_assessment.automatic_recovery_allowed}."
-    )
+    if incident.failure_type.value == "validation_reject":
+        evidence.append(
+            "Field correction is permitted only through the approved "
+            "recovery workflow; unrestricted automatic retries are not permitted."
+        )
+    else:
+        evidence.append(
+            f"Automatic recovery permitted by RCA risk policy: "
+            f"{risk_assessment.automatic_recovery_allowed}."
+        )
 
     # Explicitly communicate when the evidence is insufficient.
     if confidence < 0.50:

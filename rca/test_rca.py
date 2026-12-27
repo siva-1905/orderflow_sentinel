@@ -219,6 +219,11 @@ class TestRcaEngine:
 
         assert result.risk_level == RiskLevel.MEDIUM
         assert "correct" in result.recommended_action.lower()
+        evidence_text = " ".join(result.evidence).lower()
+        assert "unrestricted automatic retries are not permitted" in evidence_text
+        assert "approved recovery workflow" in evidence_text
+        assert "automatic recovery is not permitted for validation_reject" not in evidence_text
+        assert result.risk_level == RiskLevel.MEDIUM
         assert result.confidence > 0
 
     def test_business_rejection_requires_escalation(self):
