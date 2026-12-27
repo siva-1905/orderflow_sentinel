@@ -8,6 +8,15 @@ from typing import Any
 # Explicitly approved reference mapping for the validation_reject demo.
 PINCODE_BY_LOCALITY = {
     "Kodambakkam": "600024",
+    "T. Nagar": "600017",
+    "Adyar": "600020",
+}
+
+# Only these known incorrect values may be corrected for each locality.
+INVALID_PINCODE_BY_LOCALITY = {
+    "Kodambakkam": "611024",
+    "T. Nagar": "600020",
+    "Adyar": "600017",
 }
 
 
@@ -58,8 +67,10 @@ def apply_field_fix(
             "The pincode already matches the approved mapping."
         )
 
-    # Only the confirmed demo correction is allowed.
-    if before != "611024":
+    # Only the explicitly approved incorrect value for this locality is allowed.
+    expected_invalid_pincode = INVALID_PINCODE_BY_LOCALITY[locality]
+
+    if before != expected_invalid_pincode:
         raise FieldFixError(
             "The supplied pincode is not an approved correction candidate."
         )

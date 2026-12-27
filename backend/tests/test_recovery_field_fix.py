@@ -73,3 +73,62 @@ def test_unapproved_original_pincode_is_rejected(validation_payload):
             action="correct_pincode",
             field="pincode",
         )
+
+def test_correct_pincode_for_t_nagar():
+    payload = {
+        "locality": "T. Nagar",
+        "city": "Chennai",
+        "pincode": "600020",
+    }
+
+    result = apply_field_fix(
+        payload,
+        action="correct_pincode",
+        field="pincode",
+    )
+
+    assert result["changed"]["pincode"] == {
+        "before": "600020",
+        "after": "600017",
+    }
+    assert result["payload"]["pincode"] == "600017"
+    assert payload["pincode"] == "600020"
+
+
+def test_correct_pincode_for_adyar():
+    payload = {
+        "locality": "Adyar",
+        "city": "Chennai",
+        "pincode": "600017",
+    }
+
+    result = apply_field_fix(
+        payload,
+        action="correct_pincode",
+        field="pincode",
+    )
+
+    assert result["changed"]["pincode"] == {
+        "before": "600017",
+        "after": "600020",
+    }
+    assert result["payload"]["pincode"] == "600020"
+    assert payload["pincode"] == "600017"
+
+
+def test_wrong_pincode_for_locality_is_rejected():
+    payload = {
+        "locality": "T. Nagar",
+        "city": "Chennai",
+        "pincode": "611024",
+    }
+
+    with pytest.raises(
+        FieldFixError,
+        match="not an approved correction candidate",
+    ):
+        apply_field_fix(
+            payload,
+            action="correct_pincode",
+            field="pincode",
+        )
