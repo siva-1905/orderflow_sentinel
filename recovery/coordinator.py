@@ -1,4 +1,3 @@
-
 """Coordinate downstream recovery execution and backend recording."""
 
 import httpx
@@ -31,6 +30,7 @@ def coordinate_recovery(
     idempotency_key: Optional[str] = None,
     max_attempts: int = 3,
     has_resolution: bool = False,
+    field_fix: Optional[dict[str, Any]] = None,
 ) -> dict:
     """Execute one recovery workflow and record its result."""
 
@@ -62,6 +62,20 @@ def coordinate_recovery(
                     "Automatic recovery requires LOW or MEDIUM risk, "
                     "or a saved human resolution for HIGH risk."
                 )
+
+    # Field fixes have a stricter risk policy than ordinary recovery.
+    # A saved human resolution does not authorize automatic HIGH-risk
+    # field correction.
+    if field_fix is not None:
+        if risk_level not in (RiskLevel.LOW, RiskLevel.MEDIUM):
+            raise ValueError(
+                "Field-fix recovery requires LOW or MEDIUM risk."
+            )
+
+        if failure_type == FailureType.PAYMENT_UNCERTAIN:
+            raise ValueError(
+                "Field fixes are not allowed for uncertain payments."
+            )
 
     # A successful but unverified attempt must never be rerun.
     unverified_success = next(
@@ -171,6 +185,7 @@ def coordinate_recovery(
         failure_type=failure_type,
         verify=verify_result,
         max_attempts=max_attempts,
+        field_fix=field_fix,
     )
 
     # Recording may fail after the downstream operation has run.

@@ -688,3 +688,95 @@ def test_payment_idempotency_key_is_stable_for_order():
 def test_payment_idempotency_key_requires_order_id():
     with pytest.raises(ValueError, match="order_id is required"):
         build_payment_idempotency_key("")
+
+def test_field_fix_is_recorded_in_recovery_attempt():
+    class FakeAPI:
+        def __init__(self):
+            self.record_payload = None
+
+        def get_incident(self, incident_id):
+            return {
+                "incident_id": incident_id,
+                "order_id": "ORD-1025",
+                "failure_type": "validation_reject",
+                "risk_level": "medium",
+            }
+
+        def get_recovery_attempts(self, incident_id):
+            return []
+
+        def check_recovery(self, incident_id, payload):
+            return {
+                "allowed": True,
+                "duplicate": False,
+                "next_attempt_number": 1,
+            }
+
+        def record_recovery(self, incident_id, payload):
+            self.record_payload = payload
+            return {
+                "action": payload,
+                "incident": {"incident_id": incident_id},
+            }
+
+    api = FakeAPI()
+    field_fix = {
+        "action": "correct_pincode",
+        "changed": {
+            "pincode": {
+                "before": "611024",
+                "after": "600024",
+            }
+        },
+    }
+
+    result = coordinate_recovery(
+        api,
+        "INC-0001",
+        operation=lambda key: "corrected payload processed",
+        action_type=RecoveryAction.RETRY,
+        automatic=True,
+        verify=lambda value: value == "corrected payload processed",
+        field_fix=field_fix,
+    )
+
+    assert api.record_payload["field_fix"] == field_fix
+    assert result["action"]["field_fix"] == field_fix
+
+
+def test_high_risk_field_fix_is_blocked_even_with_resolution():
+    class FakeAPI:
+        def get_incident(self, incident_id):
+            return {
+                "incident_id": incident_id,
+                "order_id": "ORD-1025",
+                "failure_type": "validation_reject",
+                "risk_level": "high",
+            }
+
+        def get_recovery_attempts(self, incident_id):
+            return []
+
+    calls = []
+
+    with pytest.raises(ValueError):
+        coordinate_recovery(
+            FakeAPI(),
+            "INC-0001",
+            operation=lambda key: calls.append(key),
+            action_type=RecoveryAction.RETRY,
+            automatic=True,
+            verify=lambda value: True,
+            has_resolution=True,
+            field_fix={
+                "action": "correct_pincode",
+                "changed": {
+                    "pincode": {
+                        "before": "611024",
+                        "after": "600024",
+                    }
+                },
+            },
+        )
+
+    assert calls == []
