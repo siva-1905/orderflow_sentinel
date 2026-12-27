@@ -99,11 +99,45 @@ def diagnose(
         diagnosis_rule=diagnosis_rule,
     )
 
-    # Step 5: Construct a service-specific root-cause explanation.
-    root_cause = (
-        f"{incident.failing_service.value.capitalize()} service: "
-        f"{diagnosis_rule.root_cause}"
+    failing_parameter = _extract_failing_parameter(
+        incident=incident,
+        events=events,
     )
+    # Step 5: Construct a service-specific root-cause explanation.
+    
+    root_cause = (
+    f"{incident.failing_service.value.capitalize()} service: "
+    f"{diagnosis_rule.root_cause}"
+    )
+
+    if (
+        incident.failure_type.value == "validation_reject"
+        and failing_parameter is not None
+        and failing_parameter.name == "pincode"
+    ):
+        pincode_event = max(
+            (
+                event
+                for event in events
+                if event.service == incident.failing_service
+                and event.error_detail is not None
+                and event.error_detail.field == "pincode"
+            ),
+            key=lambda event: event.timestamp,
+            default=None,
+        )
+
+        locality = (
+            pincode_event.payload.get("locality")
+            if pincode_event and pincode_event.payload
+            else None
+        )
+
+        if locality:
+            root_cause = (
+                f"Pincode {failing_parameter.observed} does not match "
+                f"locality {locality}."
+            )
 
     # Step 6: Prepare supporting evidence and reasoning.
     evidence = list(evidence_summary.evidence)
@@ -132,10 +166,7 @@ def diagnose(
             "insufficient or incomplete; operator review is recommended."
         )
 
-    failing_parameter = _extract_failing_parameter(
-        incident=incident,
-        events=events,
-    )
+
 
     # Step 7: Return the existing shared diagnosis contract.
     return DiagnosisIn(
