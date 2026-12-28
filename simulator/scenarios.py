@@ -73,15 +73,27 @@ def _gateway_timeout(order_id, n, now):
                   ("provisioning", 504, 30000, "Gateway Timeout"))
 
 
+VALIDATION_CASES = [
+    {"locality": "Kodambakkam", "wrong_pincode": "611024",
+     "street_address": "4, 6th Cross St, United India Colony, Kodambakkam"},
+    {"locality": "T. Nagar", "wrong_pincode": "600020",
+     "street_address": "12, North Usman Road, T. Nagar"},
+    {"locality": "Adyar", "wrong_pincode": "600017",
+     "street_address": "7, Third Avenue, Indira Nagar, Adyar"},
+]
+_validation_runs = itertools.count()
+
+
 def _validation_reject(order_id, n, now):
+    case = VALIDATION_CASES[next(_validation_runs) % len(VALIDATION_CASES)]
     return _chain(order_id, n, now - timedelta(seconds=10), 1,
                   ("oms", 422, 200, "Address validation failed"),
                   payload={
-                      "street_address": "4, 6th Cross St, United India Colony, Kodambakkam",
-                      "locality": "Kodambakkam",
+                      "street_address": case["street_address"],
+                      "locality": case["locality"],
                       "city": "Chennai",
                       "state": "Tamil Nadu",
-                      "pincode": "611024",
+                      "pincode": case["wrong_pincode"],
                   },
                   error_detail={
                       "field": "pincode",
