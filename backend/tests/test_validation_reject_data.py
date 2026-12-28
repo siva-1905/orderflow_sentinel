@@ -5,7 +5,7 @@ from simulator.scenarios import SCENARIOS, _error_block
 
 NOW = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
 CASES = {"Kodambakkam": "611024", "T. Nagar": "600020", "Adyar": "600017"}
-
+FIXED = {"Kodambakkam": "600024", "T. Nagar": "600017", "Adyar": "600020"}
 
 def build(n=9201):
     return SCENARIOS["validation_reject"][1](f"ORD-{n}", n, NOW)
@@ -46,3 +46,4 @@ def test_recovery_accepts_every_case():
         payload = build()[-1].payload
         fix = apply_field_fix(payload, action="correct_pincode", field="pincode")
         assert fix["changed"]["pincode"]["before"] == payload["pincode"]
+        assert fix["changed"]["pincode"]["after"] == FIXED[payload["locality"]]
