@@ -168,8 +168,16 @@ def assess_risk(
         automatic_recovery_allowed=False,
         recommended_action=diagnosis_rule.recommended_action,
         rationale=(
-            f"Automatic recovery is not permitted for "
-            f"{failure_type.value} by this risk policy. "
-            f"{diagnosis_rule.reasoning}"
+            (
+                "Unrestricted automatic retries are not permitted for "
+                "validation_reject. A field correction may proceed only "
+                "through the approved recovery workflow."
+            )
+            if failure_type == FailureType.VALIDATION_REJECT
+            else (
+                f"Automatic recovery is not permitted for "
+                f"{failure_type.value} by this risk policy. "
+                f"{diagnosis_rule.reasoning}"
+            )
         ),
     )
